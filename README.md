@@ -5,7 +5,7 @@ App nativa (C++ / JUCE) per giri di accordi play-along: griglia stile lead sheet
 - Su macOS i suoni sono quelli del synth General MIDI di Apple (DLSMusicDevice): contrabbasso, piano, batteria. Su Linux/Windows un synth interno.
 - **Import da iReal Pro**: incolla un link `irealb://` (un brano, più brani o una playlist) oppure apri/trascina l'export HTML della playlist: ripetizioni, finali 1./2., `x`, `r`, coda e segno vengono espansi in una griglia lineare; stile e tempo stimati dallo stile iReal.
 - Stili: swing, bossa, straight 8, ballad, shuffle blues. Metri da 2/4 a 7/4.
-- Tempo (anche dal vivo), trasposizione (riscrive la griglia), loop su un intervallo di battute, count-in, numero di giri, mix dei tre strumenti.
+- Tempo (anche dal vivo), trasposizione (riscrive la griglia), loop su un intervallo di battute, count-in, numero di giri, mix dei tre strumenti, tasto **Senza basso** (o `B`) per suonarlo tu.
 - Libreria salvata in `~/Library/Application Support/Giro/library.json` (6 giri d'esempio al primo avvio).
 
 ## Compilare su Mac

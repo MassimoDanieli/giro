@@ -1,6 +1,7 @@
 // Offline render of the Engine: no audio device needed. Checks timing, audio output, note-offs and stop.
 #include "../app/Engine.h"
 #include "../core/chart.h"
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 using namespace giro;
@@ -46,6 +47,14 @@ int main() {
     double tail = 0;
     for (int i = 0; i < 100; i++) { juce::AudioSourceChannelInfo info(&buf, 0, block); engine.getNextAudioBlock(info); if (i > 60) for (int k = 0; k < block; k++) tail += std::fabs(buf.getSample(0, k)); }
     check(tail / (40 * block) < 0.01, "silent after stop");
+    // volume 0 (the "Senza basso" button) silences the bass
+    Sequence bassOnly = seq;
+    bassOnly.events.erase(std::remove_if(bassOnly.events.begin(), bassOnly.events.end(), [](const Event& e) { return e.part != Part::Bass; }), bassOnly.events.end());
+    engine.setVolume(Part::Bass, 0.0f);
+    engine.start(bassOnly, 120.0, 32, 0);
+    double muted = 0;
+    for (int i = 0; i < 600; i++) { juce::AudioSourceChannelInfo info(&buf, 0, block); engine.getNextAudioBlock(info); for (int k = 0; k < block; k++) muted += std::fabs(buf.getSample(0, k)); }
+    check(muted / (600 * block) < 0.0005, "bass at volume 0 is silent");
     std::printf("backend: %s\n", engine.backendName().toRawUTF8());
     if (fails) { std::printf("%d FAILURES\n", fails); return 1; }
     std::printf("ENGINE OK\n"); return 0;

@@ -57,7 +57,10 @@ MainComponent::MainComponent() {
     addAndMakeVisible(countInBtn); countInBtn.setToggleState(true, juce::dontSendNotification);
     for (auto* s : {&volBass, &volComp, &volDrums}) { addAndMakeVisible(s); miniSlider(*s); }
     volBass.setValue(0.9); volComp.setValue(0.6); volDrums.setValue(0.7);
-    volBass.onValueChange = [this] { engine.setVolume(Part::Bass, (float)volBass.getValue()); };
+    volBass.onValueChange = [this] { applyBassVolume(); };
+    addAndMakeVisible(noBassBtn); noBassBtn.setClickingTogglesState(true);
+    noBassBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffd42a2a));
+    noBassBtn.onClick = [this] { applyBassVolume(); };
     volComp.onValueChange = [this] { engine.setVolume(Part::Comp, (float)volComp.getValue()); };
     volDrums.onValueChange = [this] { engine.setVolume(Part::Drums, (float)volDrums.getValue()); };
     for (auto* l : {&tempoLbl, &trLbl, &chorusLbl, &vbLbl, &vcLbl, &vdLbl}) { addAndMakeVisible(l); styleLabel(*l); }
@@ -77,7 +80,7 @@ MainComponent::MainComponent() {
     textEd.onFocusLost = [this] { restartIfPlaying(); };
     addAndMakeVisible(helpLbl);
     helpLbl.setFont(juce::Font(juce::FontOptions(11.5f))); helpLbl.setColour(juce::Label::textColourId, juce::Colours::grey);
-    helpLbl.setText(juce::CharPointer_UTF8("Battute separate da |. Accordi nella stessa battuta separati da spazio (divisi in parti uguali); _ tiene l'accordo un battito in più (A7 _ _ Eb7 = 3+1). % ripete la battuta precedente, NC = nessun accordo, [A] a inizio riga apre una sezione. Clicca una battuta per l'inizio del loop, un'altra per la fine. Spazio = play/stop (quando non stai scrivendo), ⌘+ / ⌘− = trasposizione."), juce::dontSendNotification);
+    helpLbl.setText(juce::CharPointer_UTF8("Battute separate da |. Accordi nella stessa battuta separati da spazio (divisi in parti uguali); _ tiene l'accordo un battito in più (A7 _ _ Eb7 = 3+1). % ripete la battuta precedente, NC = nessun accordo, [A] a inizio riga apre una sezione. Clicca una battuta per l'inizio del loop, un'altra per la fine. Spazio = play/stop, B = senza basso (quando non stai scrivendo), ⌘+ / ⌘− = trasposizione."), juce::dontSendNotification);
 
     rebuildSongList();
     loadSelectedIntoUI();
@@ -124,7 +127,7 @@ void MainComponent::resized() {
     statusLbl.setBounds(tr.removeFromRight(juce::jmax(100, tr.getWidth())));
     band.removeFromTop(4);
     auto tr2 = band.removeFromTop(30);
-    tr2.removeFromLeft(94);
+    noBassBtn.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(4);
     vbLbl.setBounds(tr2.removeFromLeft(44)); volBass.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(10);
     vcLbl.setBounds(tr2.removeFromLeft(44)); volComp.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(10);
     vdLbl.setBounds(tr2.removeFromLeft(44)); volDrums.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(20);
@@ -203,6 +206,8 @@ void MainComponent::togglePlay() {
     int bp, cp; gmPrograms(s.style, bp, cp);
     engine.start(buildSequence(bars, spec), s.tempo, bp, cp);
 }
+
+void MainComponent::applyBassVolume() { engine.setVolume(Part::Bass, noBassBtn.getToggleState() ? 0.0f : (float)volBass.getValue()); }
 
 void MainComponent::restartIfPlaying() { if (engine.isPlaying()) { engine.stop(); togglePlay(); } }
 
@@ -363,6 +368,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::spaceKey) { togglePlay(); return true; }
     if (key.getTextCharacter() == '+' || key.getTextCharacter() == '=') { transpose(1); return true; }
     if (key.getTextCharacter() == '-') { transpose(-1); return true; }
+    if (key.getTextCharacter() == 'b' || key.getTextCharacter() == 'B') { noBassBtn.triggerClick(); return true; }
     return false;
 }
 

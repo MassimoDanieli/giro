@@ -46,7 +46,7 @@ private:
     juce::Label keyLbl{{}, juce::CharPointer_UTF8("Tonalit\u00E0")}, timeLbl{{}, "Tempo"}, styleLbl{{}, "Stile"};
 
     // transport
-    juce::TextButton playBtn{"Play"}, trDown{"-"}, trUp{"+"}, clearLoopBtn{"Togli loop"};
+    juce::TextButton playBtn{"Play"}, trDown{"-"}, trUp{"+"}, clearLoopBtn{"Togli loop"}, noBassBtn{"Senza basso"};
     juce::Slider tempoSl, chorusSl, volBass, volComp, volDrums;
     juce::Label tempoLbl{{}, "BPM"}, trLbl{{}, "Trasp."}, trVal, chorusLbl{{}, "Giri"}, vbLbl{{}, "Basso"}, vcLbl{{}, "Comp"}, vdLbl{{}, "Batt."}, statusLbl;
     juce::ToggleButton countInBtn{"Count-in"};
@@ -71,6 +71,7 @@ private:
     void setStatus(const juce::String& s) { statusLbl.setText(s, juce::dontSendNotification); }
     void restartIfPlaying();
     void setKeyFromBox();
+    void applyBassVolume();
     void barClicked(int i);
     static void styleLabel(juce::Label& l);
     static void miniSlider(juce::Slider& s);
