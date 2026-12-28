@@ -8,7 +8,14 @@ using namespace giro;
 void MainComponent::styleLabel(juce::Label& l) { l.setFont(juce::Font(juce::FontOptions(11.0f))); l.setColour(juce::Label::textColourId, juce::Colours::grey); l.setJustificationType(juce::Justification::centredRight); }
 void MainComponent::miniSlider(juce::Slider& s) { s.setSliderStyle(juce::Slider::LinearHorizontal); s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0); s.setRange(0, 1, 0.01); }
 
-MainComponent::MainComponent() {
+static juce::PropertiesFile::Options settingsOptions() {
+    juce::PropertiesFile::Options o;
+    o.millisecondsBeforeSaving = 0;
+    o.storageFormat = juce::PropertiesFile::storeAsXML;
+    return o;
+}
+
+MainComponent::MainComponent() : settings(Library::file().getSiblingFile("settings.xml"), settingsOptions()) {
     setSize(1180, 800);
     setWantsKeyboardFocus(true);
 
@@ -68,6 +75,15 @@ MainComponent::MainComponent() {
     clearLoopBtn.onClick = [this] { loopA = loopB = loopAnchor = -1; chart.setLoop(-1, -1); clearLoopBtn.setVisible(false); restartIfPlaying(); };
     addAndMakeVisible(statusLbl); statusLbl.setFont(juce::Font(juce::FontOptions(12.0f))); statusLbl.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
 
+    // --- live bass (Radice)
+    rigBtn.setButtonText(juce::CharPointer_UTF8("Radice\u2026")); audioBtn.setButtonText(juce::CharPointer_UTF8("Audio\u2026"));
+    for (auto* b : {&liveBtn, &rigBtn, &audioBtn}) addAndMakeVisible(b);
+    liveBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffd42a2a));
+    liveBtn.onClick = [this] { setLive(!liveBass.isEnabled()); };
+    rigBtn.onClick = [this] { showRig(); };
+    audioBtn.onClick = [this] { showAudioSettings(); };
+    addAndMakeVisible(liveLbl); liveLbl.setFont(juce::Font(juce::FontOptions(12.0f))); liveLbl.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+
     // --- chart + editor
     addAndMakeVisible(chartView);
     chartView.setViewedComponent(&chart, false);
@@ -84,17 +100,28 @@ MainComponent::MainComponent() {
 
     rebuildSongList();
     loadSelectedIntoUI();
-    setAudioChannels(0, 2);
+    liveBass.loadRig(settings.getValue("rig"));
+    openAudioDevice(false);
+    deviceManager.addMidiInputDeviceCallback({}, &liveBass.midiIn);
+    deviceManager.addChangeListener(this);
+    updateLiveLabel();
     startTimerHz(30);
 }
 
-MainComponent::~MainComponent() { stopTimer(); shutdownAudio(); }
+MainComponent::~MainComponent() {
+    stopTimer();
+    deviceManager.removeChangeListener(this);
+    deviceManager.removeMidiInputDeviceCallback({}, &liveBass.midiIn);
+    shutdownAudio();
+    audioWindow = nullptr; rigWindow = nullptr;
+    saveRig();
+}
 
 void MainComponent::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour(0xff15171c));
     g.setColour(juce::Colour(0xff1d2026));
     g.fillRect(0, 0, 240, getHeight());
-    g.fillRoundedRectangle(254.0f, 52.0f, (float)(getWidth() - 268), 84.0f, 8.0f);
+    g.fillRoundedRectangle(254.0f, 52.0f, (float)(getWidth() - 268), 118.0f, 8.0f);
     g.setColour(juce::Colour(0xff343945));
     g.drawVerticalLine(240, 0, (float)getHeight());
 }
@@ -117,7 +144,7 @@ void MainComponent::resized() {
     titleEd.setBounds(meta.withTrimmedRight(10));
 
     main.removeFromTop(8);
-    auto band = main.removeFromTop(84).reduced(10, 10);
+    auto band = main.removeFromTop(118).reduced(10, 10);
     auto tr = band.removeFromTop(30);
     playBtn.setBounds(tr.removeFromLeft(80)); tr.removeFromLeft(14);
     tempoLbl.setBounds(tr.removeFromLeft(32)); tempoSl.setBounds(tr.removeFromLeft(200)); tr.removeFromLeft(14);
@@ -132,6 +159,12 @@ void MainComponent::resized() {
     vcLbl.setBounds(tr2.removeFromLeft(44)); volComp.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(10);
     vdLbl.setBounds(tr2.removeFromLeft(44)); volDrums.setBounds(tr2.removeFromLeft(90)); tr2.removeFromLeft(20);
     clearLoopBtn.setBounds(tr2.removeFromLeft(90));
+    band.removeFromTop(4);
+    auto tr3 = band.removeFromTop(30);
+    liveBtn.setBounds(tr3.removeFromLeft(120)); tr3.removeFromLeft(8);
+    rigBtn.setBounds(tr3.removeFromLeft(80)); tr3.removeFromLeft(8);
+    audioBtn.setBounds(tr3.removeFromLeft(80)); tr3.removeFromLeft(8);
+    liveLbl.setBounds(tr3);
 
     main.removeFromTop(10);
     helpLbl.setBounds(main.removeFromBottom(44));
@@ -180,6 +213,7 @@ void MainComponent::loadSelectedIntoUI() {
     timeBox.setSelectedId(s.beatsPerBar, juce::dontSendNotification);
     styleBox.setSelectedId((int)s.style + 1, juce::dontSendNotification);
     tempoSl.setValue(s.tempo, juce::dontSendNotification);
+    engine.setTempo(s.tempo);
     suppressTextCallback = true; textEd.setText(s.text, false); suppressTextCallback = false;
     chart.setLoop(loopA, loopB);
     refreshChart();
@@ -372,9 +406,137 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     return false;
 }
 
+// ---------------------------------------------------------------- live bass (Radice)
+
+namespace {
+class ToolWindow : public juce::DocumentWindow {
+public:
+    ToolWindow(const juce::String& title, juce::Component* content, bool canResize, std::function<void()> closed)
+        : DocumentWindow(title, juce::Colour(0xff11151b), DocumentWindow::closeButton), onClosed(std::move(closed)) {
+        setUsingNativeTitleBar(true);
+        setContentOwned(content, true);
+        setResizable(canResize, false);
+        centreWithSize(getWidth(), getHeight());
+        setVisible(true);
+    }
+    void closeButtonPressed() override { juce::MessageManager::callAsync(onClosed); }   // the callback deletes this window
+private:
+    std::function<void()> onClosed;
+};
+}
+
+void MainComponent::prepareToPlay(int blockSize, double sampleRate) {
+    engine.prepareToPlay(blockSize, sampleRate);
+    // Fallback to another input after an unplug: mute before its first block (see changeListenerCallback).
+    if (audioWindow == nullptr && deviceManager.getAudioDeviceSetup().inputDeviceName != liveInput) liveBass.setEnabled(false);
+    auto* device = deviceManager.getCurrentAudioDevice();
+    liveBass.prepare(blockSize, sampleRate, device ? device->getActiveInputChannels().countNumberOfSetBits() : 0);
+}
+
+void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& info) {
+    liveBass.captureInput(info);
+    engine.getNextAudioBlock(info);      // overwrites the buffer: the raw input never reaches the output
+    liveBass.mixInto(info, engine.getTempo());
+}
+
+/// Opens the chosen device. The input is opened only while it is needed, so macOS shows the
+/// microphone as in use (and asks for permission) only then.
+void MainComponent::openAudioDevice(bool withInput) {
+    auto xml = settings.getXmlValue("audio");
+    if (xml && !withInput) {
+        xml->setAttribute("audioInputDeviceName", "");
+        xml->removeAttribute("audioDeviceInChans");
+    }
+    setAudioChannels(withInput ? 2 : 0, 2, xml.get());
+}
+
+void MainComponent::setLive(bool on) {
+    if (audioWindow) { liveAfterSettings = on; audioWindow->toFront(true); return; }   // decided when it closes
+    liveBass.setEnabled(false);
+    if (on && settings.getXmlValue("audio") == nullptr) {     // never start on the Mac's own microphone by surprise
+        showAudioSettings();
+        liveAfterSettings = true;
+        updateLiveLabel();
+        return;
+    }
+    if (on) {
+        openAudioDevice(true);
+        auto xml = settings.getXmlValue("audio");
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        auto* device = deviceManager.getCurrentAudioDevice();
+        const bool hasInput = device != nullptr && !device->getActiveInputChannels().isZero();
+        const bool isChosen = xml != nullptr && xml->getStringAttribute("audioInputDeviceName") == setup.inputDeviceName;
+        if (hasInput && isChosen) { liveInput = setup.inputDeviceName; liveBass.setEnabled(true); }
+        else setStatus(hasInput ? juce::String(juce::CharPointer_UTF8("La scheda scelta non \u00E8 collegata: controlla in Audio\u2026"))
+                                : juce::String(juce::CharPointer_UTF8("Nessun ingresso: sceglilo in Audio\u2026")));
+    }
+    if (!liveBass.isEnabled()) { liveInput = {}; openAudioDevice(false); }
+    updateLiveLabel();
+}
+
+void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) {
+    // If the interface is unplugged the device manager falls back to the default input, usually
+    // the built-in microphone next to the speakers: switch off rather than feed back. With separate
+    // input and output devices it may keep the old name, so the device list is checked too.
+    if (liveInput.isEmpty() || audioWindow) return;
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+    if (deviceManager.getAudioDeviceSetup().inputDeviceName == liveInput && type && type->getDeviceNames(true).contains(liveInput)) return;
+    setLive(false);
+    setStatus("Scheda audio scollegata: basso dal vivo spento.");
+}
+
+void MainComponent::showAudioSettings() {
+    if (audioWindow) { audioWindow->toFront(true); return; }
+    liveAfterSettings = liveBass.isEnabled();
+    liveBass.setEnabled(false);                            // silent while devices are being tried
+    openAudioDevice(true);
+    auto* sel = new juce::AudioDeviceSelectorComponent(deviceManager, 0, 2, 1, 2, true, false, false, false);
+    sel->setSize(520, 480);
+    audioWindow = std::make_unique<ToolWindow>("Audio", sel, true, [safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe) safe->audioSettingsClosed(); });
+    updateLiveLabel();
+}
+
+void MainComponent::audioSettingsClosed() {
+    if (audioWindow == nullptr) return;
+    audioWindow = nullptr;
+    auto xml = deviceManager.createStateXml();
+    if (xml == nullptr) {                                  // closed without changes: remember the defaults that were shown
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        xml = std::make_unique<juce::XmlElement>("DEVICESETUP");
+        xml->setAttribute("deviceType", deviceManager.getCurrentAudioDeviceType());
+        xml->setAttribute("audioInputDeviceName", setup.inputDeviceName);
+        xml->setAttribute("audioOutputDeviceName", setup.outputDeviceName);
+    }
+    settings.setValue("audio", xml.get());
+    settings.saveIfNeeded();
+    setLive(std::exchange(liveAfterSettings, false));
+}
+
+void MainComponent::showRig() {
+    if (rigWindow) { rigWindow->toFront(true); return; }
+    rigWindow = std::make_unique<ToolWindow>("Radice", liveBass.rig.createEditorIfNeeded(), true, [safe = juce::Component::SafePointer<MainComponent>(this)] {
+        if (safe) { safe->rigWindow = nullptr; safe->saveRig(); }
+    });
+}
+
+void MainComponent::saveRig() { settings.setValue("rig", liveBass.saveRig()); settings.saveIfNeeded(); }
+
+void MainComponent::updateLiveLabel() {
+    const bool on = liveBass.isEnabled();
+    liveBtn.setToggleState(on, juce::dontSendNotification);
+    juce::String t(juce::CharPointer_UTF8("Collega il basso e accendi Basso dal vivo."));
+    if (audioWindow) t = "Scegli scheda e ingresso, poi chiudi la finestra Audio.";
+    else if (on) {
+        const float peak = liveBass.rig.inputPeak.load();
+        t = liveInput + juce::String(juce::CharPointer_UTF8("  \u00B7  ")) + (peak < 0.001f ? juce::String("nessun segnale") : juce::String(juce::roundToInt(juce::Decibels::gainToDecibels(peak))) + " dB");
+    }
+    liveLbl.setText(t, juce::dontSendNotification);
+}
+
 // ---------------------------------------------------------------- timer
 
 void MainComponent::timerCallback() {
+    if (liveBass.isEnabled()) updateLiveLabel();
     static bool wasPlaying = false;
     bool playing = engine.isPlaying();
     if (playing != wasPlaying) {

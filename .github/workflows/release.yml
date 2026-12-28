@@ -54,12 +54,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: juce-8.0.17-universal-${{ runner.os }}
+          key: juce-8.0.17-radice-0.5.3-universal-${{ runner.os }}
 
       - name: Build
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-          cmake --build build --config Release --target Giro giro_tests giro_ireal_tests giro_engine_test -j4
+          cmake --build build --config Release --target Giro giro_tests giro_ireal_tests giro_engine_test giro_live_test -j4
           cd build && ctest --output-on-failure
 
       - name: Sign (Developer ID)
@@ -68,7 +68,8 @@ jobs:
           APP=build/Giro_artefacts/Release/Giro.app
           IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
           echo "Signing with: $IDENTITY"
-          codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP"
+          codesign --force --deep --options runtime --entitlements packaging/Giro.entitlements --timestamp --sign "$IDENTITY" "$APP"
+          codesign -d --entitlements - "$APP" 2>/dev/null | grep -q audio-input   # without it macOS gives silence
           codesign --verify --deep --strict --verbose=2 "$APP"
 
       - name: Sign (ad-hoc)
@@ -98,7 +99,7 @@ jobs:
           [ "$GITHUB_REF_NAME" = "$VERSION" ] && VERSION=dev
           SUFFIX=""; [ "$SIGNED" = true ] || SUFFIX="-unsigned"
           DMG="Giro-$VERSION$SUFFIX.dmg"
-          mkdir -p dmg && cp -R build/Giro_artefacts/Release/Giro.app dmg/ && ln -s /Applications dmg/Applications
+          mkdir -p dmg && cp -R build/Giro_artefacts/Release/Giro.app dmg/ && cp LICENSE LICENSE-AGPL-3.0 dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname "Giro $VERSION" -srcfolder dmg -ov -format UDZO "$DMG"
           if [ "$SIGNED" = true ]; then
             IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')

@@ -3,14 +3,15 @@
 #include "Library.h"
 #include "Engine.h"
 #include "ChartComponent.h"
+#include "LiveBass.h"
 
-class MainComponent : public juce::AudioAppComponent, public juce::FileDragAndDropTarget, private juce::Timer, private juce::ListBoxModel {
+class MainComponent : public juce::AudioAppComponent, public juce::FileDragAndDropTarget, private juce::Timer, private juce::ListBoxModel, private juce::ChangeListener {
 public:
     MainComponent();
     ~MainComponent() override;
 
-    void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override { engine.prepareToPlay(samplesPerBlockExpected, sampleRate); }
-    void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override { engine.getNextAudioBlock(info); }
+    void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
+    void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override;
     void releaseResources() override { engine.releaseResources(); }
 
     void paint(juce::Graphics& g) override;
@@ -22,6 +23,8 @@ public:
     void transpose(int semis);
     void newSong();
     void importMidi();
+    void showRig();                                      // Radice's window
+    void showAudioSettings();
     void importIReal();                                  // opens the paste / file dialog
     void importIRealText(const juce::String& text);      // link or HTML playlist text
     void importMidiFile(const juce::File& f);
@@ -32,6 +35,11 @@ public:
 private:
     Library library;
     Engine engine;
+    LiveBass liveBass;
+    juce::PropertiesFile settings;                       // rig and audio device
+    std::unique_ptr<juce::DocumentWindow> rigWindow, audioWindow;
+    juce::String liveInput;                              // input device the live bass was switched on with
+    bool liveAfterSettings = false;                      // "Basso dal vivo" is waiting for an input to be chosen
     std::unique_ptr<juce::FileChooser> chooser;
 
     // sidebar
@@ -46,9 +54,9 @@ private:
     juce::Label keyLbl{{}, juce::CharPointer_UTF8("Tonalit\u00E0")}, timeLbl{{}, "Tempo"}, styleLbl{{}, "Stile"};
 
     // transport
-    juce::TextButton playBtn{"Play"}, trDown{"-"}, trUp{"+"}, clearLoopBtn{"Togli loop"}, noBassBtn{"Senza basso"};
+    juce::TextButton playBtn{"Play"}, trDown{"-"}, trUp{"+"}, clearLoopBtn{"Togli loop"}, noBassBtn{"Senza basso"}, liveBtn{"Basso dal vivo"}, rigBtn, audioBtn;
     juce::Slider tempoSl, chorusSl, volBass, volComp, volDrums;
-    juce::Label tempoLbl{{}, "BPM"}, trLbl{{}, "Trasp."}, trVal, chorusLbl{{}, "Giri"}, vbLbl{{}, "Basso"}, vcLbl{{}, "Comp"}, vdLbl{{}, "Batt."}, statusLbl;
+    juce::Label tempoLbl{{}, "BPM"}, trLbl{{}, "Trasp."}, trVal, chorusLbl{{}, "Giri"}, vbLbl{{}, "Basso"}, vcLbl{{}, "Comp"}, vdLbl{{}, "Batt."}, statusLbl, liveLbl;
     juce::ToggleButton countInBtn{"Count-in"};
 
     // chart + editor
@@ -60,6 +68,12 @@ private:
     int loopA = -1, loopB = -1, loopAnchor = -1;
     bool deleteArmed = false, suppressTextCallback = false;
 
+    void setLive(bool on);
+    void openAudioDevice(bool withInput);
+    void audioSettingsClosed();
+    void saveRig();
+    void updateLiveLabel();
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     int getNumRows() override { return (int)sortedIdx.size(); }
     void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override;

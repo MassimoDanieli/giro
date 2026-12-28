@@ -6,7 +6,22 @@ App nativa (C++ / JUCE) per giri di accordi play-along: griglia stile lead sheet
 - **Import da iReal Pro**: incolla un link `irealb://` (un brano, più brani o una playlist) oppure apri/trascina l'export HTML della playlist: ripetizioni, finali 1./2., `x`, `r`, coda e segno vengono espansi in una griglia lineare; stile e tempo stimati dallo stile iReal.
 - Stili: swing, bossa, straight 8, ballad, shuffle blues. Metri da 2/4 a 7/4.
 - Tempo (anche dal vivo), trasposizione (riscrive la griglia), loop su un intervallo di battute, count-in, numero di giri, mix dei tre strumenti, tasto **Senza basso** (o `B`) per suonarlo tu.
+- **Basso dal vivo**: colleghi il basso alla scheda audio e lo suoni sul giro attraverso [Radice](https://github.com/MassimoDanieli/radice), il rig NAM + IR compilato dentro Giro.
 - Libreria salvata in `~/Library/Application Support/Giro/library.json` (6 giri d'esempio al primo avvio).
+
+## Basso dal vivo (Radice)
+
+1. Premi **Basso dal vivo**. La prima volta si apre **Audio…**: scegli scheda, ingresso e uscita, poi chiudi la finestra. macOS chiede il permesso per il microfono: serve per qualsiasi ingresso audio.
+2. **Radice…** apre il rig completo: capture NAM, cab IR, EQ, compressore, delay, riverbero, accordatore, preset `.radice`. In alto scegli Input 1 o Input 2.
+3. **Senza basso** (o `B`) toglie il basso di Giro.
+
+- Parte sempre spento e si spegne da solo se la scheda viene scollegata, per evitare il Larsen. L'ingresso resta chiuso finché è spento.
+- Dal rig passa solo il tuo basso; un limiter protegge la somma con l'accompagnamento. Il delay segue i BPM di Giro con SYNC e il tempo dell'host attivi.
+- Rig e scheda audio sono ricordati in `settings.xml`, accanto alla libreria. Mappa MIDI e libreria di capture sono in comune con l'app Radice.
+- Se il livello resta su "nessun segnale": System Settings → Privacy & Security → Microphone → Giro.
+- Per la latenza scegli in **Audio…** un buffer di 64 o 128 campioni.
+
+Per aggiornare Radice cambia commit e versione in `CMakeLists.txt` (e il commit di NAM, se Radice l'ha cambiato).
 
 ## Compilare su Mac
 
@@ -24,10 +39,10 @@ Il workflow `.github/workflows/build.yml` compila su macOS e Linux, esegue i tes
 ## Test
 
 ```bash
-cmake --build build --target giro_tests giro_engine_test && (cd build && ctest --output-on-failure)
+cmake --build build --target giro_tests giro_ireal_tests giro_engine_test giro_live_test && (cd build && ctest --output-on-failure)
 ```
 
-`giro_ireal_tests` confronta l'import iReal con i vettori del progetto pyRealParser; `giro_tests` copre parsing degli accordi, formato della griglia, trasposizione (es. Blues in F → C), parser SMF e riconoscimento accordi; `giro_engine_test` fa un render offline del motore audio (timing, count-in, cambio tempo, stop).
+`giro_ireal_tests` confronta l'import iReal con i vettori del progetto pyRealParser; `giro_tests` copre parsing degli accordi, formato della griglia, trasposizione (es. Blues in F → C), parser SMF e riconoscimento accordi; `giro_engine_test` fa un render offline del motore audio (timing, count-in, cambio tempo, stop); `giro_live_test` verifica offline il percorso ingresso → Radice → somma.
 
 ## Struttura
 
@@ -40,6 +55,7 @@ core/      C++17 puro, nessuna dipendenza
   patterns  dal giro alla lista di eventi MIDI per stile (basso, comping, batteria)
 app/       JUCE
   Engine    scheduler sample-accurate + synth (AU DLSMusicDevice su Mac, SimpleSynth altrove)
+  LiveBass  ingresso audio → Radice → somma con l'accompagnamento
   Chart     disegno della griglia, evidenziazione rossa, loop
   Main      finestra, libreria, trasporto, editor
 tests/     test del core e del motore
@@ -72,3 +88,7 @@ Secret (Settings → Secrets and variables → Actions):
 | `ASC_KEY_ID` | Key ID della API key di App Store Connect (Users and Access → Integrations → App Store Connect API) |
 | `ASC_ISSUER_ID` | Issuer ID della stessa pagina |
 | `ASC_KEY_P8` | contenuto del file `AuthKey_XXXX.p8` |
+
+## Licenza
+
+Il codice di Giro è MIT (`LICENSE`). L'app compilata contiene Radice, che è AGPL-3.0-only, e si distribuisce quindi secondo la AGPL-3.0 (`LICENSE-AGPL-3.0`). NAM core è MIT; JUCE è usato sotto AGPLv3.

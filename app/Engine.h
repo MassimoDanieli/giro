@@ -57,6 +57,7 @@ public:
     void stop();
     bool isPlaying() const { return playing.load(); }
     void setTempo(double bpm) { tempo.store(bpm); }
+    double getTempo() const { return tempo.load(); }
     void setVolume(giro::Part part, float v);   // 0..1
     double currentBeat() const { return beatPos.load(); }
     bool finished() const { return done.load(); }

@@ -130,7 +130,7 @@ void Engine::prepareToPlay(int blockSize, double sampleRate) {
 #endif
     if (synth == nullptr) synth = std::make_unique<SimpleSynth>();
     synth->prepare(sampleRate, blockSize);
-    volDirty = true;
+    startRequested = true;   // the device can restart mid-song: instruments and volumes must be sent again
 }
 
 void Engine::releaseResources() {}
