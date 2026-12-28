@@ -21,14 +21,14 @@ public:
     }
     void systemRequestedQuit() override { quit(); }
 
-    enum { cmdNew = 1, cmdImport, cmdPlay, cmdTrUp, cmdTrDown, cmdRig, cmdAudio };
+    enum { cmdNew = 1, cmdImport, cmdPlay, cmdTrUp, cmdTrDown, cmdRig, cmdAudio, cmdStudy };
     juce::StringArray getMenuBarNames() override { return {"File", "Brano", "Basso"}; }
     juce::PopupMenu getMenuForIndex(int index, const juce::String&) override {
         juce::PopupMenu m;
         if (index == 0) {
             m.addItem(cmdNew, "Nuovo brano", true, false); m.addItem(cmdImport, juce::CharPointer_UTF8("Importa MIDI…"), true, false);
         } else if (index == 2) {
-            m.addItem(cmdRig, juce::CharPointer_UTF8("Radice…")); m.addItem(cmdAudio, juce::CharPointer_UTF8("Audio…"));
+            m.addItem(cmdStudy, "Impronta"); m.addItem(cmdRig, juce::CharPointer_UTF8("Radice…")); m.addItem(cmdAudio, juce::CharPointer_UTF8("Audio…"));
         } else {
             m.addItem(cmdPlay, "Play / Stop"); m.addSeparator();
             m.addItem(cmdTrUp, "Trasponi su"); m.addItem(cmdTrDown, juce::CharPointer_UTF8("Trasponi giù"));
@@ -44,6 +44,7 @@ public:
         case cmdPlay: mc->togglePlay(); break;
         case cmdTrUp: mc->transpose(1); break;
         case cmdTrDown: mc->transpose(-1); break;
+        case cmdStudy: mc->showImpronta(); break;
         case cmdRig: mc->showRig(); break;
         case cmdAudio: mc->showAudioSettings(); break;
         default: break;

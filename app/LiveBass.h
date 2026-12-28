@@ -16,6 +16,10 @@ public:
     void captureInput(const juce::AudioSourceChannelInfo& info);
     void mixInto(const juce::AudioSourceChannelInfo& info, double bpm);
 
+    // Valid after captureInput and before mixInto. Use the same input as Radice.
+    const float* dry(int ch) const { return numInputs > ch ? live.getReadPointer(ch) : nullptr; }
+    int sourceIndex() const { return source ? int(source->load()) : 0; }
+
     void setEnabled(bool on) { enabled = on; }
     bool isEnabled() const { return enabled.load(); }
 
@@ -29,6 +33,7 @@ private:
     juce::Optional<PositionInfo> getPosition() const override;
     std::atomic<bool> enabled{false};
     double tempo = 120;                           // audio thread only
+    const std::atomic<float>* source = nullptr;
     int numInputs = 0;
     juce::AudioBuffer<float> live;
     juce::MidiBuffer midi;

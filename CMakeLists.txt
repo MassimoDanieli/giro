@@ -43,9 +43,18 @@ target_link_libraries(giro_live INTERFACE giro_radice_help "$<LINK_LIBRARY:WHOLE
 
 set(GIRO_CORE core/theory.cpp core/chart.cpp core/midi.cpp core/patterns.cpp core/ireal.cpp)
 
+# Impronta: analysis has no audio framework dependencies. Only the archive needs SQLite.
+find_package(SQLite3 REQUIRED)
+add_library(impronta STATIC impronta/Take.cpp impronta/Analysis.cpp impronta/History.cpp)
+target_link_libraries(impronta PUBLIC SQLite::SQLite3)
+add_executable(impronta_tests tests/test_impronta.cpp core/chart.cpp core/theory.cpp core/patterns.cpp)
+target_link_libraries(impronta_tests PRIVATE impronta)
+
 # --- tests (plain C++, no JUCE)
 add_executable(giro_tests tests/test_core.cpp ${GIRO_CORE})
+add_dependencies(giro_tests impronta_tests)
 enable_testing()
+add_test(NAME impronta COMMAND impronta_tests)
 add_test(NAME core COMMAND giro_tests)
 add_executable(giro_ireal_tests tests/test_ireal.cpp ${GIRO_CORE})
 add_test(NAME ireal COMMAND giro_ireal_tests WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -58,11 +67,11 @@ juce_add_gui_app(Giro
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/app/icon.png"
   PLUGINHOST_AU TRUE
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "Giro usa l'ingresso della scheda audio per far passare il tuo basso in Radice."
+  MICROPHONE_PERMISSION_TEXT "Giro usa l'ingresso della scheda audio per Radice e, se premi Registra giro, per analizzare il basso con Impronta."
   DOCUMENT_EXTENSIONS "mid;midi")
 
 target_sources(Giro PRIVATE
-  app/Main.cpp app/MainComponent.cpp app/ChartComponent.cpp app/Engine.cpp app/Library.cpp
+  app/Main.cpp app/MainComponent.cpp app/ImprontaPanel.cpp app/ChartComponent.cpp app/Engine.cpp app/Library.cpp
   ${GIRO_CORE})
 
 target_compile_definitions(Giro PRIVATE
@@ -72,7 +81,7 @@ target_compile_definitions(Giro PRIVATE
   JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Giro,JUCE_VERSION>"
   JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-target_link_libraries(Giro PRIVATE giro_live
+target_link_libraries(Giro PRIVATE giro_live impronta
   juce::juce_gui_extra juce::juce_audio_utils juce::juce_audio_processors
   juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 

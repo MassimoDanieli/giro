@@ -1,6 +1,7 @@
 #include "LiveBass.h"
 
 LiveBass::LiveBass() {
+    source = rig.state.getRawParameterValue("source");
     rig.setPlayHead(this);
     midiIn.reset(44100);
 }

@@ -82,6 +82,11 @@ MainComponent::MainComponent() : settings(Library::file().getSiblingFile("settin
     liveBtn.onClick = [this] { setLive(!liveBass.isEnabled()); };
     rigBtn.onClick = [this] { showRig(); };
     audioBtn.onClick = [this] { showAudioSettings(); };
+    addAndMakeVisible(studyBtn);
+    studyBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff226960));
+    studyBtn.onClick = [this] { showImpronta(); };
+    study.onRecord = [this](bool drill) { startStudy(drill); };
+    study.canPreview = [this] { return !engine.isPlaying(); };
     addAndMakeVisible(liveLbl); liveLbl.setFont(juce::Font(juce::FontOptions(12.0f))); liveLbl.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
 
     // --- chart + editor
@@ -113,6 +118,7 @@ MainComponent::~MainComponent() {
     deviceManager.removeChangeListener(this);
     deviceManager.removeMidiInputDeviceCallback({}, &liveBass.midiIn);
     shutdownAudio();
+    studyWindow = nullptr;
     audioWindow = nullptr; rigWindow = nullptr;
     saveRig();
 }
@@ -164,6 +170,7 @@ void MainComponent::resized() {
     liveBtn.setBounds(tr3.removeFromLeft(120)); tr3.removeFromLeft(8);
     rigBtn.setBounds(tr3.removeFromLeft(80)); tr3.removeFromLeft(8);
     audioBtn.setBounds(tr3.removeFromLeft(80)); tr3.removeFromLeft(8);
+    studyBtn.setBounds(tr3.removeFromRight(112)); tr3.removeFromRight(6);
     liveLbl.setBounds(tr3);
 
     main.removeFromTop(10);
@@ -229,6 +236,8 @@ void MainComponent::refreshChart() {
 // ---------------------------------------------------------------- actions
 
 void MainComponent::togglePlay() {
+    if (study.recording()) { endStudy(); return; }
+    study.stopPreview();
     if (engine.isPlaying()) { engine.stop(); return; }
     Song& s = library.selected();
     auto bars = s.bars();
@@ -243,7 +252,10 @@ void MainComponent::togglePlay() {
 
 void MainComponent::applyBassVolume() { engine.setVolume(Part::Bass, noBassBtn.getToggleState() ? 0.0f : (float)volBass.getValue()); }
 
-void MainComponent::restartIfPlaying() { if (engine.isPlaying()) { engine.stop(); togglePlay(); } }
+void MainComponent::restartIfPlaying() {
+    if (study.recording()) { endStudy(); return; }
+    if (engine.isPlaying()) { engine.stop(); togglePlay(); }
+}
 
 void MainComponent::transpose(int semis) {
     Song& s = library.selected();
@@ -411,10 +423,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
 namespace {
 class ToolWindow : public juce::DocumentWindow {
 public:
-    ToolWindow(const juce::String& title, juce::Component* content, bool canResize, std::function<void()> closed)
+    ToolWindow(const juce::String& title, juce::Component* content, bool canResize, std::function<void()> closed, bool owned = true)
         : DocumentWindow(title, juce::Colour(0xff11151b), DocumentWindow::closeButton), onClosed(std::move(closed)) {
         setUsingNativeTitleBar(true);
-        setContentOwned(content, true);
+        if (owned) setContentOwned(content, true); else setContentNonOwned(content, true);
         setResizable(canResize, false);
         centreWithSize(getWidth(), getHeight());
         setVisible(true);
@@ -426,6 +438,8 @@ private:
 }
 
 void MainComponent::prepareToPlay(int blockSize, double sampleRate) {
+    study.deviceChanged();
+    outputRate = sampleRate;
     engine.prepareToPlay(blockSize, sampleRate);
     // Fallback to another input after an unplug: mute before its first block (see changeListenerCallback).
     if (audioWindow == nullptr && deviceManager.getAudioDeviceSetup().inputDeviceName != liveInput) liveBass.setEnabled(false);
@@ -435,8 +449,11 @@ void MainComponent::prepareToPlay(int blockSize, double sampleRate) {
 
 void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& info) {
     liveBass.captureInput(info);
+    const auto before = engine.currentBeat();
     engine.getNextAudioBlock(info);      // overwrites the buffer: the raw input never reaches the output
-    liveBass.mixInto(info, engine.getTempo());
+    if (!study.process(liveBass.dry(0), liveBass.dry(1), liveBass.sourceIndex(), liveBass.isEnabled(),
+                       before, engine.currentBeat(), info, outputRate))
+        liveBass.mixInto(info, engine.getTempo());
 }
 
 /// Opens the chosen device. The input is opened only while it is needed, so macOS shows the
@@ -451,6 +468,7 @@ void MainComponent::openAudioDevice(bool withInput) {
 }
 
 void MainComponent::setLive(bool on) {
+    if (study.recording()) endStudy();
     if (audioWindow) { liveAfterSettings = on; audioWindow->toFront(true); return; }   // decided when it closes
     liveBass.setEnabled(false);
     if (on && settings.getXmlValue("audio") == nullptr) {     // never start on the Mac's own microphone by surprise
@@ -486,6 +504,7 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) {
 }
 
 void MainComponent::showAudioSettings() {
+    if (study.recording()) endStudy();
     if (audioWindow) { audioWindow->toFront(true); return; }
     liveAfterSettings = liveBass.isEnabled();
     liveBass.setEnabled(false);                            // silent while devices are being tried
@@ -512,6 +531,63 @@ void MainComponent::audioSettingsClosed() {
     setLive(std::exchange(liveAfterSettings, false));
 }
 
+void MainComponent::showImpronta() {
+    if (study.recording()) { endStudy(); return; }
+    if (!studyWindow) {
+        studyWindow = std::make_unique<ToolWindow>("Impronta", &study, false,
+            [safe = juce::Component::SafePointer<MainComponent>(this)] {
+                if (safe && safe->studyWindow) {
+                    safe->study.stopPreview();
+                    safe->studyWindow->setVisible(false);
+                }
+            }, false);
+    }
+    study.open();
+    studyWindow->setVisible(true);
+    studyWindow->toFront(true);
+}
+
+void MainComponent::startStudy(bool guided) {
+    if (engine.isPlaying()) { study.notifyUser("Ferma Giro prima di iniziare la registrazione."); return; }
+    if (!liveBass.isEnabled()) { study.notifyUser("Accendi Basso dal vivo e scegli la scheda audio in Giro."); return; }
+    auto& s = library.selected();
+    auto bars = s.bars();
+    if (bars.empty()) { study.notifyUser("Scegli un brano con almeno una battuta."); return; }
+    previousMute = noBassBtn.getToggleState();
+    previousCount = countInBtn.getToggleState();
+    previousChoruses = (int) chorusSl.getValue();
+    SequenceSpec spec;
+    spec.style = s.style; spec.beatsPerBar = s.beatsPerBar;
+    spec.loopStartBar = loopA; spec.loopEndBar = loopB;
+    spec.choruses = guided ? 4 : previousChoruses;
+    spec.countIn = guided || previousCount;
+    auto seq = buildSequence(bars, spec);
+    if (!study.begin(seq, s.key, guided)) return;
+    chorusSl.setValue(spec.choruses, juce::dontSendNotification);
+    countInBtn.setToggleState(spec.countIn, juce::dontSendNotification);
+    noBassBtn.setToggleState(true, juce::dontSendNotification);
+    noBassBtn.setEnabled(false); countInBtn.setEnabled(false); chorusSl.setEnabled(false);
+    applyBassVolume();
+    studyWindow->setVisible(false);
+    studyBtn.setButtonText("REC  /  Stop");
+    studyBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffb93945));
+    int bp, cp; gmPrograms(s.style, bp, cp);
+    const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+    engine.start(std::move(seq), s.tempo, bp, cp);
+}
+
+void MainComponent::endStudy() {
+    engine.stop();
+    study.finish();
+    noBassBtn.setToggleState(previousMute, juce::dontSendNotification);
+    countInBtn.setToggleState(previousCount, juce::dontSendNotification);
+    chorusSl.setValue(previousChoruses, juce::dontSendNotification);
+    noBassBtn.setEnabled(true); countInBtn.setEnabled(true); chorusSl.setEnabled(true);
+    applyBassVolume();
+    studyBtn.setButtonText("Analisi...");
+    studyBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff226960));
+}
+
 void MainComponent::showRig() {
     if (rigWindow) { rigWindow->toFront(true); return; }
     rigWindow = std::make_unique<ToolWindow>("Radice", liveBass.rig.createEditorIfNeeded(), true, [safe = juce::Component::SafePointer<MainComponent>(this)] {
@@ -536,6 +612,11 @@ void MainComponent::updateLiveLabel() {
 // ---------------------------------------------------------------- timer
 
 void MainComponent::timerCallback() {
+    if (study.recording() && (!engine.isPlaying() || study.needsStop())) endStudy();
+    if (study.poll()) {
+        studyBtn.setButtonText("Impronta");
+        if (!engine.isPlaying()) showImpronta();
+    }
     if (liveBass.isEnabled()) updateLiveLabel();
     static bool wasPlaying = false;
     bool playing = engine.isPlaying();

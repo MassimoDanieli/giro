@@ -4,6 +4,7 @@
 #include "Engine.h"
 #include "ChartComponent.h"
 #include "LiveBass.h"
+#include "ImprontaPanel.h"
 
 class MainComponent : public juce::AudioAppComponent, public juce::FileDragAndDropTarget, private juce::Timer, private juce::ListBoxModel, private juce::ChangeListener {
 public:
@@ -25,6 +26,7 @@ public:
     void importMidi();
     void showRig();                                      // Radice's window
     void showAudioSettings();
+    void showImpronta();
     void importIReal();                                  // opens the paste / file dialog
     void importIRealText(const juce::String& text);      // link or HTML playlist text
     void importMidiFile(const juce::File& f);
@@ -36,6 +38,14 @@ private:
     Library library;
     Engine engine;
     LiveBass liveBass;
+    ImprontaPanel study{deviceManager};
+    std::unique_ptr<juce::DocumentWindow> studyWindow;
+    juce::TextButton studyBtn{"Impronta"};
+    double outputRate = 0;
+    bool previousMute = false, previousCount = false;
+    int previousChoruses = 3;
+    void startStudy(bool guided);
+    void endStudy();
     juce::PropertiesFile settings;                       // rig and audio device
     std::unique_ptr<juce::DocumentWindow> rigWindow, audioWindow;
     juce::String liveInput;                              // input device the live bass was switched on with

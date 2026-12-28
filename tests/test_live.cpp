@@ -44,6 +44,13 @@ int main() {
         check(std::abs(off.peak - 0.1) < 1e-6, "off: the accompaniment is untouched");
 
         live.setEnabled(true);
+        juce::AudioBuffer<float> channels(2, 260);
+        channels.clear();
+        channels.setSample(1, 4, 0.25f);
+        set(live.rig, "source", 1);
+        live.captureInput(juce::AudioSourceChannelInfo(&channels, 4, 256));
+        check(live.sourceIndex() == 1 && live.dry(0)[0] == 0 && live.dry(1)[0] == 0.25f, "Impronta: dry input, offset and Radice channel");
+        set(live.rig, "source", 0);
         auto on = run(live, 256, 0.2, 0.0f);
         check(on.rms > 0.01, "on: the bass is heard through the rig");
         check(run(live, 256, 0.0, 0.1f).rms < 0.001, "on, not playing: accompaniment passes clean");
