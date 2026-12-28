@@ -20,13 +20,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: juce-8.0.17-${{ runner.os }}
+          key: juce-8.0.17-radice-0.5.3-${{ runner.os }}
       - name: Configure
         shell: bash
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 2>&1 | tee configure.log
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --target Giro giro_tests giro_ireal_tests giro_engine_test -j4 2>&1 | tee build.log
+        run: cmake --build build --config Release --target Giro giro_tests giro_ireal_tests giro_engine_test giro_live_test -j4 2>&1 | tee build.log
       - name: Test
         shell: bash
         run: cd build && ctest --output-on-failure 2>&1 | tee ../test.log
@@ -52,9 +52,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: juce-8.0.17-${{ runner.os }}
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libcurl4-openssl-dev libgl-dev
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target Giro giro_tests giro_ireal_tests giro_engine_test -j4 && cd build && ctest --output-on-failure
+          key: juce-8.0.17-radice-0.5.3-${{ runner.os }}
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libcurl4-openssl-dev libgl-dev xvfb
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target Giro giro_tests giro_ireal_tests giro_engine_test giro_live_test -j4 && cd build && xvfb-run -a ctest --output-on-failure
 
   # Core tests under AddressSanitizer + UBSan (no JUCE needed): catches
   # out-of-bounds reads in the MIDI / iReal parsers, which read untrusted files.
