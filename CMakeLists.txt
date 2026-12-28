@@ -94,7 +94,8 @@ add_test(NAME engine COMMAND giro_engine_test)
 
 # --- live bass test: input -> Radice -> mix (offline, no audio device)
 juce_add_console_app(giro_live_test PRODUCT_NAME "giro_live_test")
-target_sources(giro_live_test PRIVATE tests/test_live.cpp)
+target_sources(giro_live_test PRIVATE tests/test_live.cpp app/ImprontaPanel.cpp
+  core/theory.cpp core/chart.cpp core/patterns.cpp)
 target_compile_definitions(giro_live_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(giro_live_test PRIVATE giro_live juce::juce_recommended_config_flags)
+target_link_libraries(giro_live_test PRIVATE giro_live impronta juce::juce_recommended_config_flags)
 add_test(NAME live COMMAND giro_live_test)

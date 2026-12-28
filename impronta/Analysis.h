@@ -14,7 +14,8 @@ struct Count {
 };
 
 struct Figure {
-    std::string label, degrees;
+    std::string label, degrees, context;
+    bool four = false;
     int hits = 0, sessions = 0;
     std::vector<size_t> examples; // indices in the latest session, pointing at the arrival
 };

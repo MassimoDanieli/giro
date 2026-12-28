@@ -1,19 +1,19 @@
 #include "ImprontaPanel.h"
-#include "Library.h"
+#include "../core/theory.h"
 #include <chrono>
 
 using namespace giro::impronta;
 namespace {
 juce::String utf(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
-std::string database() { return Library::file().getSiblingFile("impronta.sqlite3").getFullPathName().toStdString(); }
 const juce::Colour teal{0xff63dbc0}, ink{0xff10161d}, soft{0xffb4c4d3}, card{0xff1d2934};
 juce::String nameOf(int midi) {
     return utf(giro::pcName(midi, true)) + juce::String(midi / 12 - 1);
 }
 }
 
-ImprontaPanel::ImprontaPanel(juce::AudioDeviceManager& devices) : manager(devices) {
-    for (auto* button : {&recent,&weeks,&record,&drill,&clear,&hear,&next}) {
+ImprontaPanel::ImprontaPanel(juce::AudioDeviceManager& devices, std::string archiveFile)
+    : manager(devices), archivePath(std::move(archiveFile)) {
+    for (auto* button : {&recent,&weeks,&record,&drill,&clear,&hear,&next,&backBeat,&forwardBeat}) {
         addAndMakeVisible(button);
         button->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a3b4b));
         button->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff226960));
@@ -33,7 +33,7 @@ ImprontaPanel::ImprontaPanel(juce::AudioDeviceManager& devices) : manager(device
         }
         stopPreview();
         try {
-            Archive(database()).clear();
+            Archive(archivePath).clear();
             session = {}; stats = {}; history = {}; take.reset();
             dirty = false; dbError.clear();
             notifyUser("Archivio svuotato.");
@@ -81,6 +81,9 @@ ImprontaPanel::ImprontaPanel(juce::AudioDeviceManager& devices) : manager(device
         if (o.midi<0) o.timed=false;
         store(); refresh(false);
     };
+    backBeat.setTitle("Movimento precedente"); forwardBeat.setTitle("Movimento successivo");
+    backBeat.onClick=[this] { cursor.setValue(cursor.getValue()-1,juce::sendNotificationSync); };
+    forwardBeat.onClick=[this] { cursor.setValue(cursor.getValue()+1,juce::sendNotificationSync); };
     hear.onClick=[this] { listen(); };
     next.onClick=[this] {
         auto it = std::upper_bound(focus.examples.begin(),focus.examples.end(),size_t(cursor.getValue()));
@@ -121,7 +124,8 @@ void ImprontaPanel::resized() {
     location.setBounds(28,376,313,32);
     note.setBounds(346,378,108,28);
     hear.setBounds(464,378,96,28); next.setBounds(568,378,138,28);
-    cursor.setBounds(26,412,682,28);
+    backBeat.setBounds(30,412,36,28); forwardBeat.setBounds(670,412,36,28);
+    cursor.setBounds(72,412,592,28);
     status.setBounds(16,494,705,32);
     record.setBounds(18,534,132,34); drill.setBounds(158,534,142,34);
     latencyLabel.setBounds(316,534,96,34); correction.setBounds(410,536,137,30);
@@ -129,13 +133,14 @@ void ImprontaPanel::resized() {
 }
 
 void ImprontaPanel::open() {
-    if (dirty) store(); else readHistory();
+    if (dirty) store();
+    if (weekly || session.notes.empty()) readHistory();
     if (session.notes.empty()) weekly=history.week.sessions>0;
     refresh(true);
 }
 void ImprontaPanel::readHistory() {
     try {
-        history=Archive(database()).load(juce::Time::currentTimeMillis());
+        history=Archive(archivePath).load(juce::Time::currentTimeMillis());
         if (!dirty) dbError.clear();
     } catch (const std::exception& e) { dbError=utf(e.what()); }
 }
@@ -143,7 +148,7 @@ void ImprontaPanel::store() {
     stats={}; stats.add(session);
     dirty=true;
     try {
-        Archive(database()).save(stamp,session);
+        Archive(archivePath).save(stamp,session);
         dirty=false;
         dbError.clear();
     } catch (const std::exception& e) { dbError=utf(e.what()); }
@@ -178,7 +183,9 @@ void ImprontaPanel::refresh(bool selectExample) {
                 "La latenza della scheda viene compensata automaticamente. Se gli attacchi sono sistematicamente in ritardo per una latenza aggiuntiva nota, aggiungila in millisecondi prima di registrare.";
     report.setText(busy ? juce::String() : utf(summary),false);
     report.setCaretPosition(0);
+    if (weekly) stopPreview();
     note.setEnabled(hasTake); hear.setEnabled(hasTake); cursor.setEnabled(hasTake);
+    backBeat.setEnabled(false); forwardBeat.setEnabled(false);
     next.setEnabled(hasTake && !focus.examples.empty());
     if (hasTake) {
         cursor.setRange(0,double(std::max<size_t>(1,session.notes.size()-1)),1);
@@ -195,6 +202,7 @@ void ImprontaPanel::refresh(bool selectExample) {
 void ImprontaPanel::selectBeat() {
     const auto i=size_t(cursor.getValue());
     if (i>=session.notes.size()) return;
+    backBeat.setEnabled(i>0); forwardBeat.setEnabled(i+1<session.notes.size());
     const auto& o=session.notes[i];
     juce::String text="Giro "+juce::String(o.chorus)+"   "+juce::String(o.bar)+"."+juce::String(o.beat)+"   "+utf(o.chord);
     const auto c=giro::parseChord(o.chord);
@@ -204,13 +212,28 @@ void ImprontaPanel::selectBeat() {
     note.setSelectedId(o.midi<0?1:o.midi+2,juce::dontSendNotification);
 }
 
-bool ImprontaPanel::begin(const giro::Sequence& seq, const juce::String& key, bool guided) {
+std::pair<int,int> ImprontaPanel::drillBars() const {
+    if (weekly || focus.examples.empty()) return {-1,-1};
+    const auto selected=size_t(cursor.getValue());
+    auto it=std::lower_bound(focus.examples.begin(),focus.examples.end(),selected);
+    const size_t i=it==focus.examples.end()?focus.examples.back():*it;
+    if (i<1 || i>=session.notes.size()) return {-1,-1};
+    // Include the lead-in even when both chords fall in the same bar.
+    const size_t pre=i>=2 && session.notes[i-2].chorus==session.notes[i].chorus?i-2:i-1;
+    return {session.notes[pre].bar-1,session.notes[i].bar-1};
+}
+juce::String ImprontaPanel::goal() const { return utf(focus.exercise); }
+
+bool ImprontaPanel::begin(const giro::Sequence& seq, const juce::String& key, bool guided, double sr, double latency) {
     if (active || analysing()) return false;
-    auto* device=manager.getCurrentAudioDevice();
-    if (!device || device->getActiveInputChannels().isZero()) { notifyUser("Scegli un ingresso in Audio."); return false; }
-    const auto sr=device->getCurrentSampleRate();
-    if (sr<=0) { notifyUser("Scheda audio non disponibile."); return false; }
-    const double delay=(device->getInputLatencyInSamples()+device->getOutputLatencyInSamples())/sr+correction.getValue()*.001;
+    if (dirty) {
+        store();
+        if (dirty) {
+            updateStatus();
+            return false;
+        }
+    }
+    const double delay=latency+correction.getValue()*.001;
     stopPreview();
     try {
         auto fresh=std::make_unique<Take>(seq,sr,delay);

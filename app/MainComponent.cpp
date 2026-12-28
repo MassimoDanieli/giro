@@ -561,8 +561,30 @@ void MainComponent::startStudy(bool guided) {
     spec.loopStartBar = loopA; spec.loopEndBar = loopB;
     spec.choruses = guided ? 4 : previousChoruses;
     spec.countIn = guided || previousCount;
+    const bool sameChart = s.id==studySongId && s.text==studyText && s.beatsPerBar==studyMeter;
+    const auto range = study.drillBars();
+    const auto goal = study.goal();
+    const bool target = guided && sameChart && range.first>=0 && range.second<(int)bars.size();
+    if (target) { spec.loopStartBar=range.first; spec.loopEndBar=range.second; }
     auto seq = buildSequence(bars, spec);
-    if (!study.begin(seq, s.key, guided)) return;
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (!device || device->getActiveInputChannels().isZero() || device->getCurrentSampleRate()<=0) {
+        study.notifyUser("Scegli un ingresso in Audio."); return;
+    }
+    const double sr = device->getCurrentSampleRate();
+    const double latency = (device->getInputLatencyInSamples()+device->getOutputLatencyInSamples())/sr;
+    if (!study.begin(seq, s.key, guided, sr, latency)) return;
+    studySongId = s.id; studyText = s.text; studyMeter = s.beatsPerBar;
+    previousHelp = helpLbl.getText();
+    if (target) {
+        savedLoopA = loopA; savedLoopB = loopB; savedAnchor = loopAnchor;
+        drillA = loopA = range.first; drillB = loopB = range.second; loopAnchor = -1;
+        chart.setLoop(loopA,loopB);
+        clearLoopBtn.setVisible(true);
+    }
+    helpLbl.setText(guided ? "Impronta   /   " + goal : "Impronta   /   Suona una nota per movimento. Premi Stop per il rapporto.",
+                    juce::dontSendNotification);
+    helpLbl.setColour(juce::Label::textColourId, juce::Colour(0xff63dbc0));
     chorusSl.setValue(spec.choruses, juce::dontSendNotification);
     countInBtn.setToggleState(spec.countIn, juce::dontSendNotification);
     noBassBtn.setToggleState(true, juce::dontSendNotification);
@@ -579,6 +601,14 @@ void MainComponent::startStudy(bool guided) {
 void MainComponent::endStudy() {
     engine.stop();
     study.finish();
+    if (drillA>=0 && library.selectedId==studySongId && loopA==drillA && loopB==drillB && loopAnchor<0) {
+        loopA = savedLoopA; loopB = savedLoopB; loopAnchor = savedAnchor;
+        chart.setLoop(loopA,loopB);
+        clearLoopBtn.setVisible(loopA>=0);
+    }
+    drillA=drillB=-1;
+    helpLbl.setText(previousHelp,juce::dontSendNotification);
+    helpLbl.setColour(juce::Label::textColourId, juce::Colours::grey);
     noBassBtn.setToggleState(previousMute, juce::dontSendNotification);
     countInBtn.setToggleState(previousCount, juce::dontSendNotification);
     chorusSl.setValue(previousChoruses, juce::dontSendNotification);

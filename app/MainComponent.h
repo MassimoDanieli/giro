@@ -38,12 +38,16 @@ private:
     Library library;
     Engine engine;
     LiveBass liveBass;
-    ImprontaPanel study{deviceManager};
+    ImprontaPanel study{deviceManager,Library::file().getSiblingFile("impronta.sqlite3").getFullPathName().toStdString()};
     std::unique_ptr<juce::DocumentWindow> studyWindow;
     juce::TextButton studyBtn{"Impronta"};
     double outputRate = 0;
     bool previousMute = false, previousCount = false;
     int previousChoruses = 3;
+    juce::String studySongId, studyText, previousHelp;
+    int studyMeter = 0;
+    int savedLoopA = -1, savedLoopB = -1, savedAnchor = -1;
+    int drillA = -1, drillB = -1;
     void startStudy(bool guided);
     void endStudy();
     juce::PropertiesFile settings;                       // rig and audio device

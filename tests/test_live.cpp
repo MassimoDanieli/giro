@@ -1,5 +1,6 @@
 // Offline test of the live bass path: device buffer -> Radice -> sum with the accompaniment.
 #include "../app/LiveBass.h"
+#include "../app/ImprontaPanel.h"
 #include <cmath>
 #include <cstdio>
 
@@ -82,6 +83,51 @@ int main() {
 
         std::unique_ptr<juce::AudioProcessorEditor> ed(other.rig.createEditorIfNeeded());
         check(ed != nullptr && ed->getWidth() > 300, "Radice's window opens");
+    }
+    {
+        // End-to-end, including UI edits and the SQLite round trip, without opening a microphone.
+        auto file = juce::File::createTempFile(".sqlite3");
+        auto path = file.getFullPathName().toStdString();
+        juce::AudioDeviceManager manager;
+        ImprontaPanel panel(manager,path);
+        panel.open();
+        giro::SequenceSpec spec;
+        spec.choruses=3; spec.countIn=false;
+        auto seq=giro::buildSequence(giro::parseChart("| C7 | F7 |",4),spec);
+        juce::AudioBuffer<float> dev(2,4000);
+        juce::AudioSourceChannelInfo info(&dev,0,4000);
+        const int notes[]={36,40,43,40,41,45,48,41};
+        check(panel.begin(seq,"F",false,8000,0),"start a take");
+        for (int beat=0; beat<24; ++beat) {
+            const auto hz=440*std::pow(2.,(notes[beat%8]-69.)/12.);
+            for (int i=0;i<4000;++i)
+                dev.setSample(0,i,i<3500?float(.25*std::sin(juce::MathConstants<double>::twoPi*hz*i/8000)):0.f);
+            panel.process(dev.getReadPointer(0),nullptr,0,true,beat,beat+1,info,8000);
+        }
+        panel.deviceChanged();
+        check(panel.needsStop(),"stop capture when the device changes");
+        panel.finish();
+        for (int i=0; i<500 && !panel.poll(); ++i) juce::Thread::sleep(10);
+        check(!panel.analysing() && !panel.recording(),"offline report ready");
+        check(panel.drillBars()==std::make_pair(0,1) && panel.goal().isNotEmpty(),"a focused exercise across two bars");
+        auto load=[&] { return giro::impronta::Archive(path).load(juce::Time::currentTimeMillis()); };
+        check(load().week.below.yes==3,"save three observed changes");
+        juce::TextButton* listenButton=nullptr;
+        juce::ComboBox* notesBox=nullptr;
+        for (int i=0; i<panel.getNumChildComponents();++i) {
+            auto* child=panel.getChildComponent(i);
+            if (auto* b=dynamic_cast<juce::TextButton*>(child))
+                if (b->getButtonText()=="Ascolta") listenButton=b;
+            if (auto* box=dynamic_cast<juce::ComboBox*>(child)) notesBox=box;
+        }
+        dev.clear();
+        if (listenButton) listenButton->onClick();
+        check(panel.process(nullptr,nullptr,0,false,0,0,info,8000) && dev.getMagnitude(0,4000)>.1f,
+              "dry excerpt, no open microphone");
+        panel.stopPreview();
+        if (notesBox) notesBox->setSelectedId(1,juce::sendNotificationSync);
+        check(load().week.notes==23 && load().week.sessions==1,"manual correction persists");
+        file.deleteFile();
     }
     tmp.deleteRecursively();
     if (fails) { std::printf("%d FAILURES\n", fails); return 1; }

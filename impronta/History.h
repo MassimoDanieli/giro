@@ -6,6 +6,8 @@ namespace giro::impronta {
 struct History {
     Stats week, previous;
     std::map<std::string, Stats> keys;
+    struct Week { int sessions = 0, seconds = 0; Count below, above, firstRoot; };
+    std::array<Week,8> trend{};
     int drills = 0;
     std::string describeWeeks() const;
 };

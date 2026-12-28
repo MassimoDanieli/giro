@@ -73,18 +73,26 @@ History Archive::load(std::int64_t now) const {
     constexpr std::int64_t weekMs = 7LL*24*3600*1000;
     History h;
     Statement rows(db->handle, "SELECT id,keyname,drill,seconds FROM sessions WHERE id BETWEEN ? AND ? ORDER BY id");
-    rows.number(1, now - 2*weekMs); rows.number(2, now);
+    rows.number(1, now - 8*weekMs + 1); rows.number(2, now);
     Statement beats(db->handle, "SELECT chorus,bar,beat,chord,midi,ms,timed FROM beats WHERE sid=? ORDER BY pos");
     while (rows.next()) {
         const auto id = sqlite3_column_int64(rows.stmt,0);
-        const bool current = id >= now-weekMs;
+        const auto index = size_t((now-id)/weekMs);
+        const bool current = index == 0;
         if (rows.integer(2)) { if (current) ++h.drills; continue; }
         Session s{rows.str(1),false,rows.integer(3),{}};
         beats.number(1,id);
         while (beats.next()) s.notes.push_back({beats.integer(0),beats.integer(1),beats.integer(2),
             beats.str(3),beats.integer(4),beats.integer(5),beats.integer(6)!=0});
         if (current) { h.week.add(s); h.keys[s.key].add(s); }
-        else h.previous.add(s);
+        else if (index==1) h.previous.add(s);
+        Stats one;
+        one.add(s);
+        auto& w=h.trend.at(index);
+        ++w.sessions;
+        w.seconds+=s.seconds;
+        auto merge=[](Count& dst, const Count& src) { dst.yes+=src.yes; dst.total+=src.total; };
+        merge(w.below,one.below); merge(w.above,one.above); merge(w.firstRoot,one.firstRoot);
     }
     return h;
 }
@@ -99,6 +107,14 @@ std::string History::describeWeeks() const {
         out << pair.first << "    " << pair.second.notes << "    ·    " << pair.second.below.show()
             << "    ·    " << pair.second.figures.size() << "\n";
     out << "\n7 GIORNI PRECEDENTI\n" << describe(previous);
+    out << "\n8 SETTIMANE MOBILI    ·    fondamentale sul primo / da sotto / da sopra\n";
+    for (size_t i=0; i<trend.size(); ++i) {
+        const auto& w=trend[i];
+        out << i*7 << "–" << (i+1)*7-1 << " giorni fa    ";
+        if (!w.sessions) out << "—\n";
+        else out << w.sessions << " sess.   " << w.seconds/60 << " min   ·   " << w.firstRoot.show()
+                 << "   ·   " << w.below.show() << "   ·   " << w.above.show() << "\n";
+    }
     return out.str();
 }
 } // namespace giro::impronta

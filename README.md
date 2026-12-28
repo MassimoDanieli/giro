@@ -23,7 +23,37 @@ App nativa (C++ / JUCE) per giri di accordi play-along: griglia stile lead sheet
 
 Per aggiornare Radice cambia commit e versione in `CMakeLists.txt` (e il commit di NAM, se Radice l'ha cambiato).
 
+## Impronta · Scopri come suoni
+
+Impronta analizza il walking **in quarti** sul giro che stai suonando. Il normale pulsante **Play** lascia la registrazione spenta. Tutto funziona sul computer, anche senza connessione o account.
+
+### Prima prova
+
+1. Scegli **Blues in F** e un tempo comodo, ad esempio 80 BPM. Imposta almeno tre giri. Per concentrarti su un cambio, seleziona le battute di partenza e di arrivo.
+2. Attiva **Basso dal vivo**. In **Audio…** scegli la scheda. In **Radice…** seleziona il canale usato dal basso. Controlla il livello e ascolta l’accompagnamento in cuffia.
+3. Apri **Impronta** nella barra dei comandi o nel menu **Basso**. Premi **Registra giro**. Giro esclude temporaneamente il basso automatico e ascolta l’ingresso selezionato prima degli effetti. Puoi cambiare BPM mentre suoni.
+4. Suona una nota per movimento. Premi **Stop** o **REC / Stop**, oppure lascia finire i giri. L’analisi parte alla fine. Un cambio di dispositivo o l’interruzione dell’ingresso terminano la presa. Limite di 15 minuti per registrazione.
+5. In **Sessione** sposta il cursore tra i movimenti. **Ascolta** riproduce il basso pulito attorno al punto selezionato. **Altro esempio** passa all’occorrenza successiva della figura segnalata. Usa il menu delle note per correggere l’altezza o scegliere **Nessuna**. Le statistiche si aggiornano senza duplicare la sessione.
+6. Con **Esercizio x 4** suona seguendo la consegna che compare sotto la griglia. Se la sessione individua un cambio sullo stesso brano, Giro isola il passaggio e poi ripristina il loop. Con un suggerimento generale, un altro brano o il rapporto settimanale, si usa il giro attualmente selezionato. Vengono attivati count-in e quattro ripetizioni solo per l’esercizio.
+
+### Leggere il rapporto
+
+- **Sessione** mostra la copertura (note riconosciute / movimenti), gradi rispetto all’accordo, note dell’accordo, estensione, direzione, salti e attacchi. Ogni percentuale include il denominatore. Una scelta frequente può essere intenzionale.
+- **Cambi** considera solo due movimenti consecutivi con note osservate e accordi validi nello stesso chorus. Si misura prima la frequenza degli arrivi sulla fondamentale. Fra questi, da sotto e da sopra significano un semitono reale, con l’ottava corretta. Un’inversione scritta con basso diverso dalla fondamentale è esclusa dagli obiettivi di risoluzione.
+- **Figure** cerca i primi quattro movimenti su un unico accordo e raggruppa gli ultimi due gradi dello stesso accordo e il primo del successivo per qualità e distanza fra le fondamentali, anche in tonalità diverse. Una lacuna interrompe la sequenza. Le ripetizioni di gradi sono ammesse. Le figure più frequenti riportano anche il numero di sessioni distinte.
+- **Tempo** mostra lo scarto mediano rispetto alla griglia, la dispersione centrale (IQR) e, con almeno 12 attacchi, la mediana del primo e dell’ultimo terzo della presa. Un valore positivo indica ritardo. Giro sottrae le latenze di ingresso e uscita dichiarate dal dispositivo. **Latenza extra** permette di compensare un ulteriore ritardo misurato prima di avviare una presa. Evita di interpretare ogni scarto come un errore musicale.
+- **7 giorni** confronta due finestre mobili di sette giorni, separa le tonalità della settimana e mostra un andamento su otto settimane. Gli esercizi guidati sono esclusi dalle statistiche del repertorio libero.
+- **Suggerimenti** usa regole locali. Segnala un approccio presente in almeno il 65% di cinque o più arrivi, oppure una figura presente in almeno tre passaggi e nella metà delle occasioni comparabili. A parità di altre condizioni privilegia le figure osservate in più sessioni. Non assegna voti alla creatività.
+
+### Dati e limiti
+
+La trascrizione stima al massimo una nota per quarto. Il rilevatore confronta due finestre del segnale e lascia vuoti i punti incerti. Slide, doppie note, ottavi, rumore, corde che continuano a vibrare e attacchi leggeri possono produrre errori. L’attacco entra nelle statistiche temporali solo quando è distinguibile. Verifica a orecchio i passaggi importanti. I test con segnali sintetici non misurano l’accuratezza sul tuo strumento.
+
+L’audio mono per il riascolto resta in RAM, a frequenza ridotta, fino a una nuova presa, alla cancellazione o alla chiusura. Aspetta il rapporto prima di uscire. **Impronta** salva data, durata, tonalità, tipo di sessione, posizione, accordo, nota e scarto temporale in `impronta.sqlite3` accanto a `library.json`. Il database resta sul disco fino alla cancellazione. **Cancella dati → Conferma** elimina l’intero storico di Impronta e l’ultima presa, lasciando intatti brani e preset. Non servono servizi di IA.
+
 ## Compilare su Mac
+
+Impronta usa la libreria di sistema SQLite 3 (SDK di macOS, su Debian/Ubuntu pacchetto `libsqlite3-dev`). CMake deve poter trovare gli header e la libreria.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release      # scarica JUCE 8.0.17 da GitHub la prima volta
@@ -44,6 +74,15 @@ cmake --build build --target giro_tests giro_ireal_tests giro_engine_test giro_l
 
 `giro_ireal_tests` confronta l'import iReal con i vettori del progetto pyRealParser; `giro_tests` copre parsing degli accordi, formato della griglia, trasposizione (es. Blues in F → C), parser SMF e riconoscimento accordi; `giro_engine_test` fa un render offline del motore audio (timing, count-in, cambio tempo, stop); `giro_live_test` verifica offline il percorso ingresso → Radice → somma.
 
+Il target `giro_tests` compila anche `impronta_tests`. Per provare il solo motore di analisi con un compilatore C++17 e SQLite, senza JUCE, dalla radice del repository puoi usare
+
+```bash
+c++ -std=c++17 -O2 tests/test_impronta.cpp impronta/*.cpp core/theory.cpp core/chart.cpp core/patterns.cpp -lsqlite3 -o /tmp/giro-impronta-tests
+/tmp/giro-impronta-tests
+```
+
+Il test usa gli eventi del generatore di Giro come riferimento per altezze e tempi e aggiunge casi per silenzio, rumore, armoniche, note tenute, cambi di BPM e archivio. Il test live verifica il pannello e il riascolto con un archivio temporaneo.
+
 ## Struttura
 
 ```
@@ -53,7 +92,12 @@ core/      C++17 puro, nessuna dipendenza
   midi      parser Standard MIDI File + riconoscimento accordi (template matching, stima tonalità)
   ireal     import link iReal Pro (irealb:// e irealbook://), de-offuscamento, espansione di ripetizioni e finali
   patterns  dal giro alla lista di eventi MIDI per stile (basso, comping, batteria)
+impronta/  C++17, senza JUCE
+  Take      acquisizione a memoria limitata, rilevamento del periodo e degli attacchi
+  Analysis  statistiche armoniche e melodiche, figure e suggerimenti
+  History   persistenza locale e confronto temporale (SQLite)
 app/       JUCE
+  ImprontaPanel  controlli, analisi in background, correzioni e riascolto
   Engine    scheduler sample-accurate + synth (AU DLSMusicDevice su Mac, SimpleSynth altrove)
   LiveBass  ingresso audio → Radice → somma con l'accompagnamento
   Chart     disegno della griglia, evidenziazione rossa, loop

@@ -24,6 +24,19 @@ void Stats::add(const Session& session) {
     fromAbove.clear();
     std::set<std::string> seen;
     for (auto& pair : figures) pair.second.examples.clear();
+    auto addFigure=[&](const std::string& context, const std::string& label, const std::string& shape,
+                       size_t index, bool four) {
+        ++opportunities[context];
+        const auto id = context + ":" + shape;
+        auto& f = figures[id];
+        f.context = context;
+        f.four = four;
+        f.label = label;
+        f.degrees = shape;
+        ++f.hits;
+        if (seen.insert(id).second) ++f.sessions;
+        f.examples.push_back(index);
+    };
     const auto& v = session.notes;
     for (size_t i = 0; i < v.size(); ++i) {
         const auto& current = v[i];
@@ -41,6 +54,20 @@ void Stats::add(const Session& session) {
         if (current.beat == 1) firstRoot.add(d == 0);
         if (current.beat == 2) secondSeventh.add(d == 10 || d == 11);
         if (current.beat == 3) thirdFifth.add(d == 7);
+        if (current.beat == 4 && i >= 3) {
+            bool complete = true;
+            std::string phrase;
+            for (size_t j=i-3; j<=i; ++j) {
+                const auto& o=v[j];
+                if (o.midi<0 || o.bar!=current.bar || o.chorus!=current.chorus || o.chord!=current.chord) {
+                    complete=false; break;
+                }
+                if (!phrase.empty()) phrase += " ";
+                phrase += degree(o.midi-c.rootPc);
+            }
+            if (complete)
+                addFigure("4q/"+c.quality, current.chord, phrase, i, true);
+        }
         if (!i || v[i-1].midi < 0 || v[i-1].chorus != current.chorus) continue;
         const auto& prev = v[i-1];
         const auto p = parseChord(prev.chord);
@@ -61,15 +88,8 @@ void Stats::add(const Session& session) {
         if (i < 2 || v[i-2].chorus != current.chorus || v[i-2].midi < 0 || v[i-2].chord != prev.chord) continue;
         // Group by harmonic motion, independent of key. Preserve repeated degrees (A-B-A).
         const auto motion = p.quality + "/" + to_string((c.rootPc-p.rootPc+12)%12) + "/" + c.quality;
-        ++opportunities[motion];
         const auto shape = degree(v[i-2].midi-p.rootPc) + " " + degree(prev.midi-p.rootPc) + " → " + degree(d);
-        const auto id = motion + ":" + shape;
-        auto& f = figures[id];
-        f.label = prev.chord + " → " + current.chord;
-        f.degrees = shape;
-        ++f.hits;
-        if (seen.insert(id).second) ++f.sessions;
-        f.examples.push_back(i);
+        addFigure("change/"+motion, prev.chord + " → " + current.chord, shape, i, false);
     }
 }
 
@@ -79,8 +99,17 @@ std::string Stats::timing() const {
     std::sort(sorted.begin(), sorted.end());
     const int median = sorted[sorted.size()/2];
     const int spread = sorted[sorted.size()*3/4] - sorted[sorted.size()/4];
-    return "Mediana " + std::string(median > 0 ? "+" : "") + to_string(median) +
+    auto description = "Mediana " + std::string(median > 0 ? "+" : "") + to_string(median) +
         " ms   ·   IQR " + to_string(spread) + " ms   ·   " + to_string(sorted.size()) + " attacchi";
+    if (sessions==1 && offsets.size()>=12) {
+        const auto n = offsets.size()/3;
+        std::vector<int> start(offsets.begin(),offsets.begin()+std::ptrdiff_t(n));
+        std::vector<int> end(offsets.end()-std::ptrdiff_t(n),offsets.end());
+        std::sort(start.begin(),start.end()); std::sort(end.begin(),end.end());
+        description += "\nMediana del primo terzo " + to_string(start[n/2]) +
+                       " ms    ·    ultimo terzo " + to_string(end[n/2]) + " ms";
+    }
+    return description;
 }
 
 Focus suggest(const Stats& s) {
@@ -90,18 +119,23 @@ Focus suggest(const Stats& s) {
     int total = 0;
     for (const auto& pair : s.figures) {
         const auto& f = pair.second;
-        const int n = s.opportunities.at(pair.first.substr(0, pair.first.find(':')));
+        const int n = s.opportunities.at(f.context);
         if (f.hits < 3 || 2*f.hits < n) continue;
-        if (!best || f.sessions > best->sessions || (f.sessions == best->sessions && f.hits > best->hits)) {
+        if (!best || f.sessions > best->sessions || (f.sessions == best->sessions && (f.hits > best->hits || (f.hits == best->hits && best->four && !f.four)))) {
             best = &f;
             total = n;
         }
     }
     if (dominant.total >= 5 && dominant.percent() >= 65) {
-        return {"Arrivi alla fondamentale con un semitono " + std::string(up ? "dal basso" : "dall’alto")
-                + " nel " + dominant.show() + " degli arrivi sulla fondamentale.",
+        return {"Arrivi sulla fondamentale per semitono " + std::string(up ? "dal basso" : "dall’alto")
+                + "    " + dominant.show() + ".",
                 "Per quattro giri alterna l’approccio da sopra e da sotto. Mantieni il quarto regolare.",
                 up ? s.fromBelow : s.fromAbove, true};
+    }
+    if (best && best->four) {
+        return {"Gradi " + best->degrees + " in " + to_string(best->hits) + " gruppi di quattro su " + to_string(total)
+                + " dello stesso tipo, es. " + best->label + "  ·  sessioni " + to_string(best->sessions) + ".",
+                "Ripeti la prima nota e cambia le due centrali. Alterna una linea ascendente e una discendente.", best->examples, true};
     }
     if (best) {
         return {"Gradi " + best->degrees + " in " + to_string(best->hits) + " cambi su " + to_string(total)
@@ -133,7 +167,7 @@ std::string describe(const Stats& s) {
         << "\n\nMELODIA\nEstensione    " << pcName(s.low, true) << (s.low/12-1) << " – "
         << pcName(s.high, true) << (s.high/12-1) << "    ·    intervalli ascendenti    " << s.rising.show()
         << "\nSalti oltre la terza maggiore    " << s.leaps.show()
-        << "\nFigure diverse sui cambi    " << s.figures.size() << "\n";
+        << "\nFigure diverse (quattro movimenti o cambio)    " << s.figures.size() << "\n";
     std::vector<std::pair<int, std::string>> rows;
     for (const auto& entry : s.figures) {
         const auto& f = entry.second;

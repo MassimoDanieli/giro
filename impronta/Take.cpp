@@ -58,20 +58,27 @@ int pitch(const float* x, int n, double sr) {
         total += d;
         if (total > 1.e-12) diff[size_t(lag)] = d * lag / total;
     }
+    auto minimum = [&](int lag) {
+        const auto k = size_t(lag);
+        const double curvature = diff[k-1] + diff[k+1] - 2.0 * diff[k];
+        const double delta = curvature > 0 ? .5 * (diff[k-1] - diff[k+1]) / curvature : 0.;
+        return std::pair<double,double>{lag + delta, diff[k] - .5 * curvature * delta * delta};
+    };
     int best = -1;
-    for (int i = int(sr / 410); i < maxLag; ++i) {
+    for (int i = int(sr / 780); i < maxLag; ++i) {
         const auto k = size_t(i);
         if (diff[k] >= .19 || diff[k] > diff[k-1] || diff[k] > diff[k+1]) continue;
         if (best < 0) best = i;
         // A strong second harmonic can give a small minimum at half the true period.
-        if (std::abs(i - 2 * best) <= 2 && diff[k] < .22 * diff[size_t(best)] && diff[size_t(best)] > .015)
-            best = i;
+        // Compare fitted minima. On high notes the integer-period error alone can mimic a subharmonic.
+        if (std::abs(i - 2 * best) <= 2) {
+            const auto error = minimum(best).second;
+            if (error > .015 && minimum(i).second < .22 * error) best = i;
+        }
         if (i > 2 * best + 2) break;
     }
     if (best < 1) return -1;
-    const auto k = size_t(best);
-    const double curvature = diff[k-1] + diff[k+1] - 2.0 * diff[k];
-    const double period = best + (curvature > 0 ? .5 * (diff[k-1] - diff[k+1]) / curvature : 0.);
+    const double period = minimum(best).first;
     const double note = 69 + 12 * std::log2(sr / period / 440.);
     return note >= 22.58 && note <= 78.42 && std::abs(note - std::round(note)) <= .42
            ? int(std::round(note)) : -1;
@@ -108,13 +115,14 @@ std::vector<Observation> Take::transcribe() const {
         const double at = ticks[i];
         const double beat = i+1 < tickCount ? ticks[i+1]-at : (i ? at-ticks[i-1] : .5);
         const double margin = std::min(.15, beat * .32);
-        if (at < 0 || at + .1 > duration() || beat <= 0) break;
+        if (at + .1 > duration() || beat <= 0) break;
+        if (at < -.15) continue;
         const auto& slot = grid[i % grid.size()];
         Observation obs{int(i / grid.size()) + 1, slot.barIndex+1, slot.beatInBar+1, slot.symbol};
-        obs.seconds = at;
+        obs.seconds = std::max(0.,at);
         const int hit = attack(samples, int(std::max(0., at-margin)*rate),
                                std::min(int(used), int((at + margin + .024)*rate)), int(.003*rate));
-        const double start = hit < 0 ? at : hit / rate;
+        const double start = hit < 0 ? obs.seconds : hit / rate;
         const int frame = int(.095 * rate);
         auto detect = [&](double offset) {
             const int pos = int((start + offset) * rate);

@@ -5,13 +5,16 @@
 
 class ImprontaPanel final : public juce::Component {
 public:
-    explicit ImprontaPanel(juce::AudioDeviceManager&);
+    ImprontaPanel(juce::AudioDeviceManager&, std::string archiveFile);
     std::function<void(bool)> onRecord;
     std::function<bool()> canPreview;
 
     // UI thread
     void open();
-    bool begin(const giro::Sequence&, const juce::String& key, bool drill);
+    // The returned interval is zero based and inclusive, like SequenceSpec.
+    std::pair<int,int> drillBars() const;
+    juce::String goal() const;
+    bool begin(const giro::Sequence&, const juce::String& key, bool drill, double sampleRate, double latency);
     void finish();
     bool poll();
     bool recording() const { return active; }
@@ -28,6 +31,7 @@ public:
                  const juce::AudioSourceChannelInfo&, double rate);
 private:
     juce::AudioDeviceManager& manager;
+    const std::string archivePath;
     std::unique_ptr<giro::impronta::Take> take;
     std::future<std::vector<giro::impronta::Observation>> job; // destroyed before take
     std::atomic<bool> interrupted{false};
@@ -42,6 +46,7 @@ private:
     bool weekly = false, armed = false, dirty = false;
     juce::String dbError, notice;
     juce::TextButton recent{"Sessione"}, weeks{"7 giorni"}, record{"Registra giro"}, drill{"Esercizio  x 4"};
+    juce::TextButton backBeat{"<"}, forwardBeat{">"};
     juce::TextButton clear{"Cancella dati"}, hear{"Ascolta"}, next{"Altro esempio"};
     juce::TextEditor report;
     juce::Label location, instruction, status, latencyLabel;
