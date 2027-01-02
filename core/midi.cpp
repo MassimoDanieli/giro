@@ -1,6 +1,7 @@
 #include "midi.h"
 #include "theory.h"
 #include <map>
+#include <deque>
 #include <set>
 #include <cmath>
 #include <algorithm>
@@ -37,9 +38,11 @@ bool parseMidi(const std::vector<uint8_t>& bytes, MidiFile& out, std::string& er
     std::vector<RawNote> notes;
 
     for (int t = 0; t < ntrk && !r.eof(); t++) {
-        if (r.str(4) != "MTrk") { error = "Chunk traccia non valido"; return false; }
-        uint32_t len = r.u32(); size_t end = r.p + len; uint32_t tick = 0; uint8_t status = 0;
-        std::map<int, RawNote> open;
+        const bool isTrack = r.str(4) == "MTrk";
+        uint32_t len = r.u32(); size_t end = r.p + len; uint32_t tick = 0;
+        if (!isTrack) { r.p = end; t--; continue; }             // other chunks (e.g. Yamaha XF) are skipped
+        uint8_t status = 0;
+        std::map<int, std::deque<RawNote>> open;   // per key, first in first out
         while (r.p < end && r.p < bytes.size()) {
             tick += r.vlq();
             if (r.p >= bytes.size() || r.p >= end) break;          // truncated track
@@ -65,13 +68,13 @@ bool parseMidi(const std::vector<uint8_t>& bytes, MidiFile& out, std::string& er
                 if (hi == 0x90 || hi == 0x80) {
                     int note = r.u8(), vel = r.u8();
                     int key = ch * 128 + note;
-                    if (hi == 0x90 && vel > 0) open[key] = {tick, 0, note, vel, ch};
-                    else { auto it = open.find(key); if (it != open.end()) { it->second.end = tick; if (ch != 9) notes.push_back(it->second); open.erase(it); } }
+                    if (hi == 0x90 && vel > 0) open[key].push_back({tick, 0, note, vel, ch});
+                    else { auto it = open.find(key); if (it != open.end() && !it->second.empty()) { RawNote n = it->second.front(); it->second.pop_front(); n.end = tick; if (ch != 9) notes.push_back(n); } }
                 } else if (hi == 0xc0 || hi == 0xd0) r.p += 1;
                 else r.p += 2;
             }
         }
-        for (auto& kv : open) { if (kv.second.ch != 9) { kv.second.end = tick; notes.push_back(kv.second); } }
+        for (auto& kv : open) for (auto& n : kv.second) if (n.ch != 9) { n.end = tick; notes.push_back(n); }
         r.p = end;
     }
     std::sort(tempos.begin(), tempos.end(), [](const TempoEv& a, const TempoEv& b) { return a.tick < b.tick; });

@@ -5,6 +5,22 @@
 #include <cstdio>
 #include <cmath>
 using namespace giro;
+namespace {
+// Records what the Engine sends to its synth, block by block.
+struct Recorder : SynthBackend {
+    int ons = 0, offs = 0, onAt = -1, offAt = -1;
+    void prepare(double, int) override {}
+    void process(juce::AudioBuffer<float>& out, juce::MidiBuffer& midi) override {
+        out.clear();
+        for (const auto meta : midi) {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn()) { ons++; onAt = meta.samplePosition; }
+            else if (m.isNoteOff() && ons > 0) { offs++; offAt = meta.samplePosition; }
+        }
+    }
+    juce::String name() const override { return "recorder"; }
+};
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     int fails = 0;
@@ -55,6 +71,21 @@ int main() {
     double muted = 0;
     for (int i = 0; i < 600; i++) { juce::AudioSourceChannelInfo info(&buf, 0, block); engine.getNextAudioBlock(info); for (int k = 0; k < block; k++) muted += std::fabs(buf.getSample(0, k)); }
     check(muted / (600 * block) < 0.0005, "bass at volume 0 is silent");
+    // a note shorter than a block is released inside that same block, after its start
+    {
+        auto owned = std::make_unique<Recorder>();
+        Recorder* rec = owned.get();
+        Engine e2(std::move(owned));
+        e2.prepareToPlay(block, sr);
+        Sequence one = seq;
+        one.events.erase(one.events.begin() + 1, one.events.end());
+        one.events[0].beat = 0.0; one.events[0].len = 0.005;   // ~110 samples at 120 bpm
+        e2.start(one, 120.0, 32, 0);
+        juce::AudioSourceChannelInfo info(&buf, 0, block);
+        e2.getNextAudioBlock(info);
+        check(rec->ons == 1, "short note started");
+        check(rec->offs == 1 && rec->offAt > rec->onAt && rec->offAt < 200, "short note released in its own block");
+    }
     std::printf("backend: %s\n", engine.backendName().toRawUTF8());
     if (fails) { std::printf("%d FAILURES\n", fails); return 1; }
     std::printf("ENGINE OK\n"); return 0;

@@ -48,7 +48,8 @@ private:
 /// Plays a giro::Sequence with sample-accurate timing; tempo can change live.
 class Engine : public juce::AudioSource {
 public:
-    Engine();
+    /// `backend` replaces the platform synth (tests); empty picks the default one.
+    explicit Engine(std::unique_ptr<SynthBackend> backend = {});
     void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
     void releaseResources() override;
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override;
@@ -69,6 +70,7 @@ private:
     size_t nextEvent = 0;
     struct PendingOff { double beat; int ch, note; };
     std::vector<PendingOff> offs;
+    juce::MidiBuffer midi;                   // audio thread only, reused every block
     std::atomic<bool> playing{false}, done{false}, startRequested{false}, allNotesOff{false};
     std::atomic<double> tempo{120}, beatPos{0};
     std::atomic<float> vol[3]{0.9f, 0.6f, 0.7f};

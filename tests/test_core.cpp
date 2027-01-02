@@ -152,6 +152,27 @@ int main() {
         CHECK(d4.bars.size() <= 2048);
     }
 
+    // Same key overlapping itself: both notes survive (first in, first out).
+    {
+        std::vector<uint8_t> f = {'M','T','h','d',0,0,0,6,0,0,0,1,0,96,'M','T','r','k',0,0,0,20,
+                                  0,0x90,60,90, 96,0x90,60,90, 96,0x80,60,0, 96,0x80,60,0, 0,0xff,0x2f,0};
+        MidiFile m; std::string e;
+        CHECK(parseMidi(f, m, e));
+        CHECK(m.notes.size() == 2);
+        if (m.notes.size() == 2) {
+            CHECK(m.notes[0].start == 0 && m.notes[0].end == 2);
+            CHECK(m.notes[1].start == 1 && m.notes[1].end == 3);
+        }
+    }
+    // A chunk that is not MTrk (e.g. Yamaha XFIH) is skipped, not fatal.
+    {
+        std::vector<uint8_t> f = {'M','T','h','d',0,0,0,6,0,0,0,1,0,96,'X','F','I','H',0,0,0,2,1,2,
+                                  'M','T','r','k',0,0,0,12, 0,0x90,60,90, 96,0x80,60,0, 0,0xff,0x2f,0};
+        MidiFile m; std::string e;
+        CHECK(parseMidi(f, m, e));
+        CHECK(m.notes.size() == 1);
+    }
+
     if (fails) { std::printf("%d FAILURES\n", fails); return 1; }
     std::printf("ALL OK\n");
     return 0;

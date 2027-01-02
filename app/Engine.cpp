@@ -121,7 +121,11 @@ void AppleGMSynth::process(juce::AudioBuffer<float>& out, juce::MidiBuffer& midi
 
 // ---------------------------------------------------------------- Engine
 
-Engine::Engine() {}
+Engine::Engine(std::unique_ptr<SynthBackend> backend) : synth(std::move(backend)) {
+    // sized up front so the audio callback does not allocate
+    midi.ensureSize(8192);
+    offs.reserve(512);
+}
 
 void Engine::prepareToPlay(int blockSize, double sampleRate) {
     sr = sampleRate;
@@ -160,7 +164,7 @@ void Engine::setVolume(Part part, float v) {
 }
 
 void Engine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info) {
-    juce::MidiBuffer midi;
+    midi.clear();
     juce::AudioBuffer<float> out(info.buffer->getArrayOfWritePointers(), info.buffer->getNumChannels(), info.startSample, info.numSamples);
     if (synth == nullptr) { out.clear(); return; }
 
@@ -200,7 +204,10 @@ void Engine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info) {
             int smp = juce::jlimit(0, info.numSamples - 1, (int)((e.beat - pos) / beatsPerSample));
             midi.addEvent(juce::MidiMessage::noteOff(ch, e.note), juce::jmax(0, smp - 1));   // retrigger-safe
             midi.addEvent(juce::MidiMessage::noteOn(ch, e.note, (juce::uint8)e.vel), smp);
-            offs.push_back({e.beat + e.len, ch, e.note});
+            const double offBeat = e.beat + e.len;
+            if (offBeat < endPos)   // shorter than what is left of the block: release it now
+                midi.addEvent(juce::MidiMessage::noteOff(ch, e.note), juce::jlimit(smp, info.numSamples - 1, (int)((offBeat - pos) / beatsPerSample)));
+            else offs.push_back({offBeat, ch, e.note});
         }
         beatPos = endPos;
         if (endPos >= sequence.lengthBeats()) { playing = false; done = true; allNotesOff = true; }
